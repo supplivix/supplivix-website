@@ -46,6 +46,7 @@ if 'supplivix.com' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('supplivix.com')
 
 SITE_URL = os.environ.get('SITE_URL', 'http://localhost:5173')
+SITE_BASE_URL = os.environ.get('SITE_BASE_URL', '').strip().rstrip('/')
 
 # Application definition
 INSTALLED_APPS = [
@@ -209,6 +210,7 @@ REST_FRAMEWORK = {
         'order': '30/hour',
         'contact': '3/hour',
         'waitlist': '10/min',
+        'qr_redirect': '60/min',
     },
 }
 

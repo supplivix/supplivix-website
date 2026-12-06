@@ -1,11 +1,18 @@
-from django.db.models import Avg, Count, Q
+import logging
+from urllib.parse import quote
+
+from django.db.models import Avg, Count, F, Q
+from django.http import HttpResponseRedirect
+from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from orders.models import Order, OrderItem
 
 from .models import Category, Product, Review
+from .qr_utils import build_safe_redirect_url, is_valid_qr_code_id
 from .serializers import (
     CategorySerializer,
     CreateReviewSerializer,
@@ -183,3 +190,46 @@ class CreateReviewView(APIView):
             },
             status=status.HTTP_201_CREATED
         )
+
+
+logger = logging.getLogger(__name__)
+
+
+def _is_safe_product_slug(slug: str) -> bool:
+    if not slug or '..' in slug:
+        return False
+    return not any(ch in slug for ch in ('/', '\\', '?', '#', ':', '@', ' ', '\t', '\r', '\n'))
+
+
+class ProductQRRedirectView(APIView):
+    """Public QR scan redirector: /qr/<qr_code_id> -> 302 to product page or shop fallback."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'qr_redirect'
+
+    def get(self, request, qr_code_id=''):
+        fallback_url = build_safe_redirect_url('/shop', request=request)
+        if not is_valid_qr_code_id(qr_code_id):
+            return HttpResponseRedirect(fallback_url)
+
+        try:
+            product = (
+                Product.objects.filter(qr_code_id=qr_code_id, is_active=True)
+                .only('id', 'slug')
+                .first()
+            )
+            if not product or not _is_safe_product_slug(product.slug):
+                return HttpResponseRedirect(fallback_url)
+
+            Product.objects.filter(pk=product.pk).update(
+                qr_scan_count=F('qr_scan_count') + 1,
+                qr_last_scanned_at=timezone.now(),
+            )
+            encoded_slug = quote(product.slug, safe='-_.~')
+            destination = build_safe_redirect_url(f'/products/{encoded_slug}', request=request)
+            return HttpResponseRedirect(destination)
+        except Exception:
+            logger.exception('Unexpected error handling QR redirect for code=%s', qr_code_id)
+            return HttpResponseRedirect(fallback_url)

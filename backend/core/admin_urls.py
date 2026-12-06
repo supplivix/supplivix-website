@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import path, re_path
 
 from .admin_views import (
     AdminAuditLogsView,
@@ -42,6 +42,9 @@ from .admin_views import (
     AdminProductFAQView,
     AdminProductImageUploadView,
     AdminProductListView,
+    AdminProductQRBulkView,
+    AdminProductQRLabelView,
+    AdminProductQRView,
     AdminProductTranslateUrduView,
     AdminReviewDeleteView,
     AdminReviewListView,
@@ -63,6 +66,9 @@ urlpatterns = [
     # 2. Products
     path('products/', AdminProductListView.as_view(), name='admin-products'),
     path('products/<int:pk>/', AdminProductDetailView.as_view(), name='admin-product-detail'),
+    re_path(r'^products/(?P<pk>\d+)/qr/?$', AdminProductQRView.as_view(), name='admin-product-qr'),
+    re_path(r'^products/(?P<pk>\d+)/qr/label/?$', AdminProductQRLabelView.as_view(), name='admin-product-qr-label'),
+    re_path(r'^products/qr/bulk/?$', AdminProductQRBulkView.as_view(), name='admin-products-qr-bulk'),
     path('products/<int:pk>/images/', AdminProductImageUploadView.as_view(), name='admin-product-images'),
     path('products/<int:pk>/images/<int:image_id>/', AdminProductImageUploadView.as_view(), name='admin-product-image-detail'),
     path('products/<int:pk>/faqs/', AdminProductFAQView.as_view(), name='admin-product-faqs'),

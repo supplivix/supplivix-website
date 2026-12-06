@@ -48,6 +48,7 @@ import {
   faAward,
   faLanguage,
   faImage,
+  faQrcode,
 } from '@fortawesome/free-solid-svg-icons';
 
 import {
@@ -115,6 +116,7 @@ const ICON_MAP = {
   language: faLanguage,
   image: faImage,
   camera: faImage,
+  qrcode: faQrcode,
 };
 
 /**

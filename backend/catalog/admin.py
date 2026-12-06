@@ -28,9 +28,10 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ('name', 'sku', 'category', 'product_type', 'price', 'compare_at_price', 'stock', 'is_featured', 'is_active')
+    list_display = ('name', 'sku', 'qr_code_id', 'category', 'product_type', 'price', 'compare_at_price', 'stock', 'is_featured', 'is_active', 'qr_scan_count')
     list_filter = ('product_type', 'is_active', 'is_featured', 'category')
-    search_fields = ('name', 'sku', 'description')
+    search_fields = ('name', 'sku', 'qr_code_id', 'description')
+    readonly_fields = ('qr_code_id', 'qr_scan_count', 'qr_last_scanned_at')
     prepopulated_fields = {'slug': ('name',)}
     inlines = [ProductImageInline, ProductAttributeInline, ProductFAQInline]
 

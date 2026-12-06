@@ -188,3 +188,35 @@ gunicorn config.wsgi:application \
 5. **Pre-Rendering & SEO**: Hybrid SSR shell injection dynamically injects `<title>`, `<meta>`, canonical links, and Schema.org JSON-LD scripts into the static HTML shell before delivering it to web crawlers.
 6. **Regulatory Health Disclaimer**: Standard regulatory disclaimer is mandatory and rendered on every multivitamin product page, hub page, catalog description, and site footer.
 
+## QR Code Feature
+
+Every catalog product receives a permanent, unique 8-character URL-safe identifier (`qr_code_id`) on creation. Physical packaging QR codes encode `<SITE_BASE_URL>/qr/<qr_code_id>`, which resolves via a public HTTP `302` redirect to `<SITE_BASE_URL>/products/<slug>`, tracks anonymous scan counts (`qr_scan_count` and `qr_last_scanned_at`—no IP or personal scanner data stored), and keeps working even if a product's name, price, or slug changes later. Deleted, inactive, or unknown codes redirect safely to `/shop`.
+
+### Required Environment Variable
+
+Set `SITE_BASE_URL` (no trailing slash) in `backend/.env` (and your production environment, e.g. Render):
+
+```bash
+SITE_BASE_URL=https://supplivix.com
+```
+
+> Note for split frontend/backend hosting (e.g. Vercel + Render): Ensure requests to `<SITE_BASE_URL>/qr/*` are routed/proxied to the Django backend so QR scans hit `GET /qr/<qr_code_id>`.
+
+### Migration & One-Time Backfill
+
+```bash
+cd backend
+python manage.py migrate
+python manage.py backfill_product_qr_codes --dry-run   # optional preview
+python manage.py backfill_product_qr_codes             # idempotent, collision-safe
+```
+
+### Downloading QR Codes & Print-Ready Packaging Labels
+
+1. Log in as staff/admin and open `/admin-panel` -> **Products**.
+2. **After creating a product**, a **Product Created — QR Code Ready** modal opens automatically with preview, **Download PNG** (1024×1024, Error Correction H), **Download SVG**, **Copy QR Link**, and **Print-Ready Packaging Label** options.
+3. **For existing products**, click **QR** on any product row (or open **Edit** -> **Packaging QR Code**) to download standalone QR files or **Print-Ready Packaging Labels** in **Small (3×3 cm)**, **Medium (5×5 cm)**, or **Large (8×8 cm)** at 600 DPI PNG or vector SVG, with an optional centered Supplivix logo toggle.
+4. **For bulk export**, select product rows and click **Download QR Codes (ZIP)**, or click **Download All QR Codes** in the toolbar.
+5. **Scan analytics** appear as **QR Scans** and **Last Scanned** columns in the Products table, plus a **Total QR Scans** KPI and **Top 5 Most Scanned Products** card on the Overview tab.
+
+

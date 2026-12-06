@@ -10,8 +10,10 @@ import random
 import re
 import string
 import uuid
+import zipfile
 from datetime import timedelta
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
@@ -23,6 +25,29 @@ from rest_framework.response import Response
 from accounts.models import User
 from accounts.serializers import StaffMemberSerializer, StaffRegisterSerializer
 from catalog.models import Category, Product, ProductAttribute, ProductFAQ, ProductImage, Review
+from catalog.qr_utils import (
+    DEFAULT_QR_PNG_SIZE,
+    LABEL_SIZE_SPECS,
+    MAX_QR_PNG_SIZE,
+    MIN_QR_PNG_SIZE,
+    build_qr_download_filename,
+    build_qr_scan_url,
+    generate_packaging_label_png_bytes,
+    generate_packaging_label_svg_bytes,
+    generate_qr_png_bytes,
+    generate_qr_svg_bytes,
+)
+from core.config import get_site_base_url
+
+
+def _safe_qr_url(qr_code_id: str | None) -> str:
+    """Return SITE_BASE_URL/qr/<qr_code_id> when configured, or relative /qr/<qr_code_id>."""
+    if not qr_code_id:
+        return ''
+    try:
+        return build_qr_scan_url(qr_code_id)
+    except Exception:
+        return f'/qr/{qr_code_id}'
 from content.models import Certificate, ContactMessage, HeroSlide, SiteSetting, WaitlistEntry
 from content.serializers import CertificateSerializer
 from core.models import AdminAuditLog, BlockedIP, BotEvent, FailedLoginLog
@@ -184,7 +209,25 @@ class AdminOverviewView(views.APIView):
             for p in Product.objects.order_by('-is_featured', '-stock')[:5]
         ]
 
-        # 10. 30-day timeline for revenue line chart (aggregate group by date)
+        # 10. QR Scan Analytics (indexed aggregate + single top-5 values query, no N+1)
+        total_qr_scans = Product.objects.aggregate(total=Sum('qr_scan_count'))['total'] or 0
+        top_scanned_products = [
+            {
+                'id': item['id'],
+                'name': item['name'],
+                'sku': item['sku'],
+                'qr_code_id': item['qr_code_id'],
+                'qr_scan_count': item['qr_scan_count'],
+                'qr_last_scanned_at': (
+                    item['qr_last_scanned_at'].isoformat() if item['qr_last_scanned_at'] else None
+                ),
+            }
+            for item in Product.objects.filter(qr_scan_count__gt=0)
+            .order_by('-qr_scan_count', '-qr_last_scanned_at', 'id')
+            .values('id', 'name', 'sku', 'qr_code_id', 'qr_scan_count', 'qr_last_scanned_at')[:5]
+        ]
+
+        # 11. 30-day timeline for revenue line chart (aggregate group by date)
         timeline_map = {
             item['created_at__date'].strftime('%b %d'): item
             for item in Order.objects.filter(
@@ -222,6 +265,8 @@ class AdminOverviewView(views.APIView):
             'low_stock_list': low_stock_list,
             'recent_orders': recent_orders,
             'top_products': top_products,
+            'total_qr_scans': total_qr_scans,
+            'top_scanned_products': top_scanned_products,
             'sales_timeline': sales_timeline,
             'free_shipping_threshold': SiteSetting.get_int('free_shipping_threshold', 2000),
             'flat_shipping_fee': SiteSetting.get_int('flat_shipping_fee', 200),
@@ -270,7 +315,11 @@ class AdminProductListView(views.APIView):
 
         # Sorting
         ordering = request.query_params.get('ordering')
-        if ordering in ['price', '-price', 'stock', '-stock', 'name', '-name', 'created_at', '-created_at', '-id']:
+        if ordering in [
+            'price', '-price', 'stock', '-stock', 'name', '-name',
+            'created_at', '-created_at', '-id',
+            'qr_scan_count', '-qr_scan_count', 'qr_last_scanned_at', '-qr_last_scanned_at',
+        ]:
             queryset = queryset.order_by(ordering)
 
         paginated = paginate_queryset(queryset, request)
@@ -292,6 +341,10 @@ class AdminProductListView(views.APIView):
                 'is_featured': p.is_featured,
                 'seo_title': p.seo_title,
                 'seo_description': p.seo_description,
+                'qr_code_id': p.qr_code_id,
+                'qr_url': _safe_qr_url(p.qr_code_id),
+                'qr_scan_count': p.qr_scan_count,
+                'qr_last_scanned_at': p.qr_last_scanned_at.isoformat() if p.qr_last_scanned_at else None,
                 'description': p.description,
                 'short_description': p.short_description,
                 'serving_size': attrs_map.get('serving size', ''),
@@ -417,7 +470,18 @@ class AdminProductListView(views.APIView):
             )
 
         log_admin_action(request, 'create_product', 'Product', product.id, f"Created {product.name} (SKU: {product.sku})")
-        return Response({'message': 'Product created successfully.', 'id': product.id}, status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                'message': 'Product created successfully.',
+                'id': product.id,
+                'name': product.name,
+                'sku': product.sku,
+                'slug': product.slug,
+                'qr_code_id': product.qr_code_id,
+                'qr_url': _safe_qr_url(product.qr_code_id),
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class AdminProductDetailView(views.APIView):
@@ -466,6 +530,10 @@ class AdminProductDetailView(views.APIView):
             'ingredients_ur': product.ingredients_ur or '',
             'seo_title': product.seo_title,
             'seo_description': product.seo_description,
+            'qr_code_id': product.qr_code_id,
+            'qr_url': _safe_qr_url(product.qr_code_id),
+            'qr_scan_count': product.qr_scan_count,
+            'qr_last_scanned_at': product.qr_last_scanned_at.isoformat() if product.qr_last_scanned_at else None,
             'is_active': product.is_active,
             'is_featured': product.is_featured,
             'images': images,
@@ -845,6 +913,221 @@ class AdminProductCSVExportView(views.APIView):
                 p.seo_description,
             ])
         log_admin_action(request, 'export_products_csv', 'Product', '', 'Exported all catalog products to CSV')
+        return response
+
+
+def _parse_qr_size(raw_size: str | None) -> tuple[int | None, Response | None]:
+    """Parse and validate requested PNG QR size in pixels."""
+    if raw_size is None or raw_size == '':
+        return DEFAULT_QR_PNG_SIZE, None
+    try:
+        size = int(raw_size)
+    except (TypeError, ValueError):
+        return None, Response(
+            {'message': f'Invalid size parameter. Must be an integer between {MIN_QR_PNG_SIZE} and {MAX_QR_PNG_SIZE}.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if size < MIN_QR_PNG_SIZE or size > MAX_QR_PNG_SIZE:
+        return None, Response(
+            {'message': f'Size must be between {MIN_QR_PNG_SIZE} and {MAX_QR_PNG_SIZE} pixels.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return size, None
+
+
+class AdminProductQRView(views.APIView):
+    """Generate and download a single product QR image (PNG or SVG) on the fly."""
+
+    permission_classes = [IsAdminUser]
+
+    def perform_content_negotiation(self, request, force=False):
+        # Allow ?format=png|svg query param without DRF URL_FORMAT_OVERRIDE raising 404.
+        renderers = self.get_renderers()
+        return (renderers[0], renderers[0].media_type)
+
+    def get(self, request, pk):
+        perm_error = check_staff_perm(request, 'products')
+        if perm_error:
+            return perm_error
+
+        product = Product.objects.filter(pk=pk).first()
+        if not product:
+            return Response({'message': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        fmt = (request.query_params.get('format') or 'png').strip().lower()
+        if fmt not in ('png', 'svg'):
+            return Response(
+                {'message': 'Unsupported QR format. Use "png" or "svg".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        size, size_err = _parse_qr_size(request.query_params.get('size'))
+        if size_err:
+            return size_err
+
+        if not product.qr_code_id:
+            product.save(update_fields=['qr_code_id'])
+
+        try:
+            scan_url = build_qr_scan_url(product.qr_code_id)
+        except ImproperlyConfigured as exc:
+            return Response({'message': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if fmt == 'svg':
+            payload = generate_qr_svg_bytes(scan_url)
+            content_type = 'image/svg+xml'
+        else:
+            payload = generate_qr_png_bytes(scan_url, size=size)
+            content_type = 'image/png'
+
+        filename = build_qr_download_filename(product, fmt=fmt)
+        response = HttpResponse(payload, content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        response['Cache-Control'] = 'no-store'
+        return response
+
+
+class AdminProductQRBulkView(views.APIView):
+    """Generate and download a ZIP archive of PNG QR codes for selected or all products."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        perm_error = check_staff_perm(request, 'products')
+        if perm_error:
+            return perm_error
+
+        size, size_err = _parse_qr_size(request.query_params.get('size'))
+        if size_err:
+            return size_err
+
+        raw_ids = (request.query_params.get('ids') or '').strip()
+        queryset = Product.objects.all().order_by('id')
+        if raw_ids:
+            parsed_ids = []
+            for part in raw_ids.split(','):
+                token = part.strip()
+                if not token:
+                    continue
+                try:
+                    val = int(token)
+                    if val <= 0:
+                        raise ValueError
+                    parsed_ids.append(val)
+                except ValueError:
+                    return Response(
+                        {'message': 'Invalid ids parameter. Expected comma-separated positive integers.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            if not parsed_ids:
+                return Response(
+                    {'message': 'Invalid ids parameter. Provide at least one positive product ID.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            queryset = queryset.filter(id__in=parsed_ids)
+
+        products = list(queryset)
+        if not products:
+            return Response({'message': 'No matching products found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            get_site_base_url(required=True)
+        except ImproperlyConfigured as exc:
+            return Response({'message': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        zip_buffer = io.BytesIO()
+        used_filenames: set[str] = set()
+        with zipfile.ZipFile(zip_buffer, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for product in products:
+                if not product.qr_code_id:
+                    product.save(update_fields=['qr_code_id'])
+                scan_url = build_qr_scan_url(product.qr_code_id)
+                png_bytes = generate_qr_png_bytes(scan_url, size=size)
+                filename = build_qr_download_filename(product, fmt='png')
+                if filename in used_filenames:
+                    filename = filename.replace('-qr.png', f'-{product.pk}-qr.png')
+                used_filenames.add(filename)
+                zf.writestr(filename, png_bytes)
+
+        log_admin_action(
+            request,
+            'export_product_qr_bulk',
+            'Product',
+            '',
+            f'Exported bulk QR ZIP for {len(products)} product(s)',
+        )
+        response = HttpResponse(zip_buffer.getvalue(), content_type='application/zip')
+        response['Content-Disposition'] = 'attachment; filename="supplivix-products-qr.zip"'
+        response['Cache-Control'] = 'no-store'
+        return response
+
+
+class AdminProductQRLabelView(views.APIView):
+    """Generate and download a print-ready packaging label (PNG >= 300 DPI or vector SVG)."""
+
+    permission_classes = [IsAdminUser]
+
+    def perform_content_negotiation(self, request, force=False):
+        renderers = self.get_renderers()
+        return (renderers[0], renderers[0].media_type)
+
+    def get(self, request, pk):
+        perm_error = check_staff_perm(request, 'products')
+        if perm_error:
+            return perm_error
+
+        product = Product.objects.filter(pk=pk).first()
+        if not product:
+            return Response({'message': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        fmt = (request.query_params.get('format') or 'png').strip().lower()
+        if fmt not in ('png', 'svg'):
+            return Response(
+                {'message': 'Unsupported label format. Use "png" or "svg".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        size_key = (request.query_params.get('size') or 'medium').strip().lower()
+        if size_key not in LABEL_SIZE_SPECS:
+            return Response(
+                {'message': 'Unsupported label size. Use "small", "medium", or "large".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_logo = (request.query_params.get('logo') or 'false').strip().lower()
+        include_logo = raw_logo in ('true', '1', 'yes')
+
+        if not product.qr_code_id:
+            product.save(update_fields=['qr_code_id'])
+
+        try:
+            scan_url = build_qr_scan_url(product.qr_code_id)
+            site_url = get_site_base_url(required=True)
+        except ImproperlyConfigured as exc:
+            return Response({'message': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        if fmt == 'svg':
+            payload = generate_packaging_label_svg_bytes(
+                product_name=product.name,
+                scan_url=scan_url,
+                site_url=site_url,
+                size_key=size_key,
+                include_logo=include_logo,
+            )
+            content_type = 'image/svg+xml'
+        else:
+            payload = generate_packaging_label_png_bytes(
+                product_name=product.name,
+                scan_url=scan_url,
+                site_url=site_url,
+                size_key=size_key,
+                include_logo=include_logo,
+            )
+            content_type = 'image/png'
+
+        filename = build_qr_download_filename(product, fmt=fmt, suffix=f'label-{size_key}')
+        response = HttpResponse(payload, content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        response['Cache-Control'] = 'no-store'
         return response
 
 

@@ -7,6 +7,8 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path, re_path
 
+from catalog.views import ProductQRRedirectView
+from core.admin_views import AdminProductQRBulkView, AdminProductQRLabelView, AdminProductQRView
 from core.seo_views import (
     llms_txt,
     robots_txt,
@@ -29,6 +31,12 @@ urlpatterns = [
     path('api/v1/health/', health_check, name='health-check-v1'),
     path('api/v1/seo/organization/', structured_data_meta, name='seo-org'),
     path('api/v1/', include('core.urls')),
+    # QR Redirect & /api/admin QR endpoints
+    path('qr/', ProductQRRedirectView.as_view(), name='product-qr-redirect-root'),
+    re_path(r'^qr/(?P<qr_code_id>[^/]+)/?$', ProductQRRedirectView.as_view(), name='product-qr-redirect'),
+    re_path(r'^api/admin/products/(?P<pk>\d+)/qr/?$', AdminProductQRView.as_view(), name='api-admin-product-qr'),
+    re_path(r'^api/admin/products/(?P<pk>\d+)/qr/label/?$', AdminProductQRLabelView.as_view(), name='api-admin-product-qr-label'),
+    re_path(r'^api/admin/products/qr/bulk/?$', AdminProductQRBulkView.as_view(), name='api-admin-products-qr-bulk'),
 ]
 
 from django.views.static import serve

@@ -91,6 +91,53 @@ export async function apiRequest(endpoint, options = {}) {
   return data;
 }
 
+function parseDownloadFilename(contentDisposition, fallbackName) {
+  if (!contentDisposition || typeof contentDisposition !== 'string') return fallbackName;
+  const match = contentDisposition.match(/filename="?([^";]+)"?/i);
+  return match && match[1] ? match[1].trim() : fallbackName;
+}
+
+function triggerBlobDownload(blob, filename) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof window.URL?.createObjectURL !== 'function') return;
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => {
+    if (typeof window.URL?.revokeObjectURL === 'function') {
+      window.URL.revokeObjectURL(objectUrl);
+    }
+  }, 1000);
+}
+
+async function fetchAdminBinary(endpoint) {
+  const baseUrl = getApiBaseUrl();
+  const url = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  const response = await fetch(url, {
+    method: 'GET',
+    credentials: 'include',
+    headers: {
+      'X-Session-Key': getSessionKey(),
+    },
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    const error = new Error(errData.message || 'Download request failed');
+    error.status = response.status;
+    error.data = errData;
+    throw error;
+  }
+
+  const blob = await response.blob();
+  const contentDisposition = response.headers?.get?.('Content-Disposition') || '';
+  return { blob, contentDisposition };
+}
+
 export const api = {
   // Heartbeat & Health Check (Keeps Render and Neon active)
   healthCheck: (quick = false) => apiRequest(`/health/${quick ? '?quick=1' : ''}`),
@@ -283,6 +330,39 @@ export const api = {
     apiRequest(`/admin/products/${productId}/faqs/${faqId}/`, {
       method: 'DELETE',
     }),
+  getProductQRBlob: (id, { format = 'png', size = 512 } = {}) =>
+    fetchAdminBinary(
+      `/admin/products/${id}/qr/?format=${encodeURIComponent(format)}&size=${encodeURIComponent(size)}`
+    ),
+  downloadProductQR: async (id, { format = 'png', size = 1024 } = {}) => {
+    const safeFormat = format === 'svg' ? 'svg' : 'png';
+    const { blob, contentDisposition } = await fetchAdminBinary(
+      `/admin/products/${id}/qr/?format=${safeFormat}&size=${encodeURIComponent(size)}`
+    );
+    const filename = parseDownloadFilename(contentDisposition, `supplivix-product-${id}-qr.${safeFormat}`);
+    triggerBlobDownload(blob, filename);
+    return filename;
+  },
+  downloadProductQRLabel: async (id, { size = 'medium', format = 'png', logo = false } = {}) => {
+    const safeFormat = format === 'svg' ? 'svg' : 'png';
+    const safeSize = ['small', 'medium', 'large'].includes(size) ? size : 'medium';
+    const { blob, contentDisposition } = await fetchAdminBinary(
+      `/admin/products/${id}/qr/label/?size=${encodeURIComponent(safeSize)}&format=${encodeURIComponent(safeFormat)}&logo=${logo ? 'true' : 'false'}`
+    );
+    const filename = parseDownloadFilename(
+      contentDisposition,
+      `supplivix-product-${id}-label-${safeSize}.${safeFormat}`
+    );
+    triggerBlobDownload(blob, filename);
+    return filename;
+  },
+  downloadBulkProductQR: async (ids = []) => {
+    const query = Array.isArray(ids) && ids.length > 0 ? `?ids=${ids.join(',')}` : '';
+    const { blob, contentDisposition } = await fetchAdminBinary(`/admin/products/qr/bulk/${query}`);
+    const filename = parseDownloadFilename(contentDisposition, 'supplivix-products-qr.zip');
+    triggerBlobDownload(blob, filename);
+    return filename;
+  },
 
   // Categories
   getAdminCategories: () => apiRequest('/admin/categories/'),

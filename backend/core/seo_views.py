@@ -15,6 +15,11 @@ from django.utils import timezone
 
 from catalog.models import Category, Product
 from content.models import SiteSetting
+from core.config import get_site_base_url
+
+
+def _seo_base_url():
+    return get_site_base_url(required=False) or getattr(settings, 'SITE_URL', '').rstrip('/')
 
 
 def robots_txt(request):
@@ -22,7 +27,7 @@ def robots_txt(request):
     Serve robots.txt with disallow directives for private/checkout routes,
     explicit allowances for reputable AI search bots, and link to sitemap.
     """
-    base_url = getattr(settings, 'SITE_BASE_URL', 'https://supplivix.com').rstrip('/')
+    base_url = _seo_base_url()
     content = f"""User-agent: *
 Disallow: /admin/
 Disallow: /emergency-vault-admin/
@@ -74,7 +79,7 @@ def llms_txt(request):
     Serve /llms.txt adhering to the LLM search crawler standard.
     Allows Perplexity, Claude, ChatGPT, and Gemini to reliably index Supplivix's catalog.
     """
-    base_url = getattr(settings, 'SITE_BASE_URL', 'https://supplivix.com').rstrip('/')
+    base_url = _seo_base_url()
     products = Product.objects.filter(is_active=True).select_related('category').order_by('-is_featured', 'id')[:48]
 
     product_lines = []
@@ -111,7 +116,7 @@ These statements have not been evaluated by a regulator. This product is not int
 
 def sitemap_xml(request):
     """Serve dynamically generated XML sitemap from database with lastmod, splitting if over 5,000 URLs."""
-    base_url = getattr(settings, 'SITE_BASE_URL', 'https://supplivix.com').rstrip('/')
+    base_url = _seo_base_url()
     now = timezone.now().strftime('%Y-%m-%d')
 
     static_urls = [
@@ -178,7 +183,7 @@ def sitemap_xml(request):
 
 def structured_data_meta(request):
     """Returns Schema.org JSON-LD structured data for Organization."""
-    base_url = getattr(settings, 'SITE_BASE_URL', 'https://supplivix.com').rstrip('/')
+    base_url = _seo_base_url()
     schema = {
         '@context': 'https://schema.org',
         '@type': 'Organization',
@@ -236,7 +241,7 @@ def spa_shell_view(request, path=""):
     block with main heading, summary, and product list read directly from Neon / PostgreSQL.
     Enables curl, search engines, and AI bots to retrieve full product data without executing JS.
     """
-    base_url = getattr(settings, 'SITE_BASE_URL', 'https://supplivix.com').rstrip('/')
+    base_url = _seo_base_url()
     clean_path = path.strip('/')
 
     # Unmatched API routes fall through to 404 JSON, not HTML SPA shell

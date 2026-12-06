@@ -51,6 +51,17 @@ describe('Phase 5: Staff Admin Dashboard (/admin-panel)', () => {
       top_products: [
         { id: 1, name: 'Supplivix Core Multi', price: 2200, stock: 45 },
       ],
+      total_qr_scans: 12,
+      top_scanned_products: [
+        {
+          id: 1,
+          name: 'Daily Multivitamin 60 Tablets',
+          sku: 'SPLV-DM-60',
+          qr_code_id: 'AbCd1234',
+          qr_scan_count: 12,
+          qr_last_scanned_at: '2026-12-01T10:00:00Z',
+        },
+      ],
       sales_timeline: [
         { date: 'Nov 01', orders_count: 3, revenue: 9000 },
         { date: 'Nov 02', orders_count: 5, revenue: 15000 },
@@ -87,9 +98,21 @@ describe('Phase 5: Staff Admin Dashboard (/admin-panel)', () => {
           stock: 35,
           is_active: true,
           is_featured: true,
+          qr_code_id: 'AbCd1234',
+          qr_url: 'https://supplivix.com/qr/AbCd1234',
+          qr_scan_count: 3,
+          qr_last_scanned_at: '2026-12-01T10:00:00Z',
         },
       ],
     });
+
+    vi.spyOn(api, 'getProductQRBlob').mockResolvedValue({
+      blob: new window.Blob(['fake-png'], { type: 'image/png' }),
+      contentDisposition: 'attachment; filename="supplivix-splv-dm-60-qr.png"',
+    });
+    vi.spyOn(api, 'downloadProductQR').mockResolvedValue('supplivix-splv-dm-60-qr.png');
+    vi.spyOn(api, 'downloadProductQRLabel').mockResolvedValue('supplivix-splv-dm-60-label-medium.png');
+    vi.spyOn(api, 'downloadBulkProductQR').mockResolvedValue('supplivix-products-qr.zip');
 
     vi.spyOn(api, 'getAdminCategories').mockResolvedValue({
       results: [
@@ -435,6 +458,153 @@ describe('Phase 5: Staff Admin Dashboard (/admin-panel)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Yes, Remove Bundle/i }));
     await waitFor(() => {
       expect(api.deleteAdminOffer).toHaveBeenCalledWith(1);
+    });
+  });
+
+  it('QR-01: shows QR preview, URL, and download/copy actions after Add Product succeeds', async () => {
+    vi.spyOn(api, 'createAdminProduct').mockResolvedValue({
+      id: 99,
+      name: 'Supplivix Zinc 50mg',
+      sku: 'SPLV-ZN-50',
+      slug: 'supplivix-zinc-50mg',
+      qr_code_id: 'ZincQr99',
+      qr_url: 'https://supplivix.com/qr/ZincQr99',
+    });
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    renderAdminPage();
+    fireEvent.click(screen.getByRole('button', { name: /Products/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/\+ Add Product/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText(/\+ Add Product/i));
+
+    fireEvent.change(screen.getByLabelText(/Product Name/i), { target: { value: 'Supplivix Zinc 50mg' } });
+    fireEvent.change(screen.getByLabelText(/Price \(PKR\)/i), { target: { value: '1250' } });
+    fireEvent.change(screen.getByLabelText(/Stock Quantity/i), { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Product/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Product Created — QR Code Ready/i)).toBeInTheDocument();
+      expect(screen.getByText('https://supplivix.com/qr/ZincQr99')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Download PNG/i }));
+    await waitFor(() => {
+      expect(api.downloadProductQR).toHaveBeenCalledWith(99, { format: 'png', size: 1024 });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Download SVG/i }));
+    await waitFor(() => {
+      expect(api.downloadProductQR).toHaveBeenCalledWith(99, { format: 'svg', size: undefined });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Copy QR Link/i }));
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith('https://supplivix.com/qr/ZincQr99');
+    });
+  });
+
+  it('QR-02: opens QR modal from table row and shows QR section in Edit Product modal', async () => {
+    renderAdminPage();
+    fireEvent.click(screen.getByRole('button', { name: /Products/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Daily Multivitamin 60 Tablets/i)).toBeInTheDocument();
+    });
+
+    // Row QR button
+    fireEvent.click(screen.getByRole('button', { name: /QR code for Daily Multivitamin 60 Tablets/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/QR Code: Daily Multivitamin 60 Tablets/i)).toBeInTheDocument();
+      expect(screen.getByText('https://supplivix.com/qr/AbCd1234')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
+
+    // Edit modal QR section
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Packaging QR Code/i)).toBeInTheDocument();
+      expect(screen.getByText('https://supplivix.com/qr/AbCd1234')).toBeInTheDocument();
+    });
+  });
+
+  it('QR-03: supports bulk ZIP download for selected products and all products', async () => {
+    renderAdminPage();
+    fireEvent.click(screen.getByRole('button', { name: /Products/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Daily Multivitamin 60 Tablets/i)).toBeInTheDocument();
+    });
+
+    // Download all QR codes
+    fireEvent.click(screen.getByRole('button', { name: /Download All QR Codes/i }));
+    await waitFor(() => {
+      expect(api.downloadBulkProductQR).toHaveBeenCalledWith([]);
+    });
+
+    // Select row checkbox -> Download QR Codes (ZIP)
+    const checkboxes = screen.getAllByRole('checkbox');
+    fireEvent.click(checkboxes[1]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Download QR Codes \(ZIP\)/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Download QR Codes \(ZIP\)/i }));
+    await waitFor(() => {
+      expect(api.downloadBulkProductQR).toHaveBeenCalledWith([1]);
+    });
+  });
+
+  it('QR-04: supports print-ready packaging label size, logo toggle, PNG and SVG downloads', async () => {
+    renderAdminPage();
+    fireEvent.click(screen.getByRole('button', { name: /Products/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Daily Multivitamin 60 Tablets/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /QR code for Daily Multivitamin 60 Tablets/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Print-Ready Packaging Label/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Label Size/i), { target: { value: 'large' } });
+    fireEvent.click(screen.getByLabelText(/Include Supplivix logo in center of QR/i));
+
+    fireEvent.click(screen.getByRole('button', { name: /Download Label PNG/i }));
+    await waitFor(() => {
+      expect(api.downloadProductQRLabel).toHaveBeenCalledWith(1, {
+        size: 'large',
+        format: 'png',
+        logo: true,
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Download Label SVG/i }));
+    await waitFor(() => {
+      expect(api.downloadProductQRLabel).toHaveBeenCalledWith(1, {
+        size: 'large',
+        format: 'svg',
+        logo: true,
+      });
+    });
+  });
+
+  it('QR-05: renders QR scan analytics summary on Overview and scan columns in Products table', async () => {
+    renderAdminPage();
+    await waitFor(() => {
+      expect(screen.getAllByText(/Total QR Scans/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(/12 scans/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/Top 5 Most Scanned Products/i)).toBeInTheDocument();
+      expect(screen.getByText(/Daily Multivitamin 60 Tablets/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Products/i }));
+    await waitFor(() => {
+      expect(screen.getByText('QR Scans')).toBeInTheDocument();
+      expect(screen.getByText('Last Scanned')).toBeInTheDocument();
+      expect(screen.getByText('3 scans')).toBeInTheDocument();
     });
   });
 });

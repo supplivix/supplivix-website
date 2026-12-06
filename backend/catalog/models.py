@@ -1,5 +1,53 @@
+import secrets
+import string
+
 from django.conf import settings
-from django.db import models
+from django.db import IntegrityError, models, transaction
+
+QR_CODE_ALPHABET = string.ascii_letters + string.digits
+QR_CODE_LENGTH = 8
+
+
+def generate_qr_code_id(length: int = QR_CODE_LENGTH) -> str:
+    """Generate a random URL-safe short identifier for product QR codes."""
+    return ''.join(secrets.choice(QR_CODE_ALPHABET) for _ in range(length))
+
+
+def generate_unique_qr_code_id(
+    existing_codes: set[str] | None = None,
+    length: int = QR_CODE_LENGTH,
+    max_attempts: int = 32,
+) -> str:
+    """Generate a URL-safe qr_code_id that does not collide with existing products."""
+    for _ in range(max_attempts):
+        candidate = generate_qr_code_id(length=length)
+        if existing_codes is not None and candidate in existing_codes:
+            continue
+        if not Product.objects.filter(qr_code_id=candidate).exists():
+            return candidate
+    raise RuntimeError('Unable to generate a unique qr_code_id after maximum attempts.')
+
+
+class ProductManager(models.Manager):
+    """Custom manager ensuring bulk-created products also receive unique QR code IDs."""
+
+    def bulk_create(self, objs, *args, **kwargs):
+        objs = list(objs)
+        missing = [obj for obj in objs if not obj.qr_code_id]
+        if missing:
+            existing = set(
+                self.exclude(qr_code_id__isnull=True)
+                .exclude(qr_code_id='')
+                .values_list('qr_code_id', flat=True)
+            )
+            for obj in objs:
+                if obj.qr_code_id:
+                    existing.add(obj.qr_code_id)
+            for obj in missing:
+                code = generate_unique_qr_code_id(existing_codes=existing)
+                obj.qr_code_id = code
+                existing.add(code)
+        return super().bulk_create(objs, *args, **kwargs)
 
 
 class Category(models.Model):
@@ -70,8 +118,20 @@ class Product(models.Model):
     )
     seo_title = models.CharField(max_length=70, blank=True)
     seo_description = models.CharField(max_length=170, blank=True)
+    qr_code_id = models.CharField(
+        max_length=10,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        editable=False,
+    )
+    qr_scan_count = models.PositiveIntegerField(default=0, db_index=True)
+    qr_last_scanned_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = ProductManager()
 
     class Meta:
         verbose_name = 'Product'
@@ -86,6 +146,45 @@ class Product(models.Model):
             models.Index(fields=['is_featured']),
             models.Index(fields=['created_at']),
         ]
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        is_new = self._state.adding or self.pk is None
+        auto_assigned = False
+
+        if not is_new:
+            existing_qr = (
+                Product.objects.filter(pk=self.pk)
+                .values_list('qr_code_id', flat=True)
+                .first()
+            )
+            if existing_qr:
+                # Permanent identifier: never change once assigned.
+                self.qr_code_id = existing_qr
+            elif not self.qr_code_id:
+                self.qr_code_id = generate_unique_qr_code_id()
+                auto_assigned = True
+        elif not self.qr_code_id:
+            self.qr_code_id = generate_unique_qr_code_id()
+            auto_assigned = True
+
+        if auto_assigned and update_fields is not None:
+            updated = set(update_fields)
+            updated.add('qr_code_id')
+            kwargs['update_fields'] = list(updated)
+
+        if not auto_assigned:
+            return super().save(*args, **kwargs)
+
+        for attempt in range(5):
+            try:
+                with transaction.atomic():
+                    return super().save(*args, **kwargs)
+            except IntegrityError as exc:
+                if attempt < 4 and Product.objects.filter(qr_code_id=self.qr_code_id).exists():
+                    self.qr_code_id = generate_unique_qr_code_id()
+                    continue
+                raise exc
 
     def __str__(self):
         return self.name

@@ -12,6 +12,7 @@ import { api } from '../../services/api';
 import AdminSaleEventsTab from './AdminSaleEventsTab';
 import AdminBundlesTab from './AdminBundlesTab';
 import AdminHeroBannersTab from './AdminHeroBannersTab';
+import ProductQRPanel from './ProductQRPanel';
 
 const ADMIN_TABS = [
   { key: 'overview', label: 'Overview', icon: 'chart' },
@@ -53,6 +54,8 @@ export default function AdminDashboardPage() {
     low_stock_list: [],
     recent_orders: [],
     top_products: [],
+    total_qr_scans: 0,
+    top_scanned_products: [],
     sales_timeline: [],
   });
 
@@ -104,6 +107,9 @@ export default function AdminDashboardPage() {
   const [newProductImages, setNewProductImages] = useState([]);
   const [newProductImagesAlt, setNewProductImagesAlt] = useState('');
   const [isSubmittingNewProduct, setIsSubmittingNewProduct] = useState(false);
+  const [createdProductQR, setCreatedProductQR] = useState(null);
+  const [qrModalProduct, setQrModalProduct] = useState(null);
+  const [downloadingBulkQR, setDownloadingBulkQR] = useState(false);
   const [faqModalProduct, setFaqModalProduct] = useState(null);
   const [newFaqQuestion, setNewFaqQuestion] = useState('');
   const [newFaqAnswer, setNewFaqAnswer] = useState('');
@@ -407,6 +413,16 @@ export default function AdminDashboardPage() {
       setNewProductModalOpen(false);
       setNewProductImages([]);
       setNewProductImagesAlt('');
+      if (createdId) {
+        setCreatedProductQR({
+          id: createdId,
+          name: res?.name || res?.data?.name || newProductData.name,
+          sku: res?.sku || res?.data?.sku || newProductData.sku,
+          slug: res?.slug || res?.data?.slug || newProductData.slug,
+          qr_code_id: res?.qr_code_id || res?.data?.qr_code_id || '',
+          qr_url: res?.qr_url || res?.data?.qr_url || '',
+        });
+      }
       setNewProductData({
         name: '',
         slug: '',
@@ -514,6 +530,22 @@ export default function AdminDashboardPage() {
       showToast(err.message || 'CSV Import failed.', 'error');
     } finally {
       if (csvFileInputRef.current) csvFileInputRef.current.value = '';
+    }
+  };
+
+  const handleBulkDownloadQR = async (ids = []) => {
+    setDownloadingBulkQR(true);
+    try {
+      await api.downloadBulkProductQR(ids);
+      showToast(
+        ids.length > 0
+          ? `Downloaded QR codes ZIP for ${ids.length} selected product(s).`
+          : 'Downloaded QR codes ZIP for all products.'
+      );
+    } catch (err) {
+      showToast(err.message || 'Could not download QR codes ZIP.', 'error');
+    } finally {
+      setDownloadingBulkQR(false);
     }
   };
 
@@ -947,7 +979,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Secondary KPIs */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-surface-border rounded-lg p-4 shadow-card">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
                   Total Orders Placed
@@ -976,6 +1008,16 @@ export default function AdminDashboardPage() {
                   {overview.out_of_stock_count} products
                 </span>
                 <span className="text-[11px] text-ink-muted mt-0.5 block">Immediate restocking required</span>
+              </div>
+
+              <div className="bg-white border border-surface-border rounded-lg p-4 shadow-card">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block mb-1">
+                  Total QR Scans
+                </span>
+                <span className="text-xl font-bold text-brand-green block">
+                  {Number(overview.total_qr_scans || 0).toLocaleString()} scans
+                </span>
+                <span className="text-[11px] text-ink-muted mt-0.5 block">Anonymous packaging scan count</span>
               </div>
             </div>
 
@@ -1085,6 +1127,62 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
+            {/* QR Scan Analytics: Top 5 Most Scanned Products */}
+            <div className="bg-white border border-surface-border rounded-lg shadow-card overflow-hidden">
+              <div className="p-4 bg-surface-subtle border-b border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-brand-ink flex items-center gap-1.5">
+                    <Icon name="qrcode" className="text-brand-green" />
+                    <span>Top 5 Most Scanned Products</span>
+                  </h2>
+                  <p className="text-[11px] text-ink-muted mt-0.5">
+                    Total QR scans recorded: <strong className="text-brand-ink">{Number(overview.total_qr_scans || 0).toLocaleString()}</strong>
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setActiveTab('products')} className="text-xs self-start sm:self-auto">
+                  Manage Product QRs
+                </Button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-surface-subtle border-b border-surface-border text-ink-muted uppercase">
+                      <th className="p-3">Product</th>
+                      <th className="p-3">SKU</th>
+                      <th className="p-3">QR Scans</th>
+                      <th className="p-3">Last Scanned</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-surface-border">
+                    {overview.top_scanned_products && overview.top_scanned_products.length > 0 ? (
+                      overview.top_scanned_products.map((item) => (
+                        <tr key={item.id} className="hover:bg-surface-subtle">
+                          <td className="p-3 font-semibold text-brand-ink">{item.name}</td>
+                          <td className="p-3 font-mono text-ink-muted">{item.sku}</td>
+                          <td className="p-3">
+                            <Badge variant="pill">
+                              {Number(item.qr_scan_count || 0).toLocaleString()} {Number(item.qr_scan_count || 0) === 1 ? 'scan' : 'scans'}
+                            </Badge>
+                          </td>
+                          <td className="p-3 text-ink-muted">
+                            {item.qr_last_scanned_at
+                              ? new Date(item.qr_last_scanned_at).toLocaleDateString()
+                              : 'Never'}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan="4" className="p-4 text-center text-ink-muted">
+                          No QR scans recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             {/* Recent Orders Table */}
             <div className="bg-white border border-surface-border rounded-lg shadow-card overflow-hidden">
               <div className="p-4 bg-surface-subtle border-b border-surface-border flex items-center justify-between">
@@ -1182,6 +1280,8 @@ export default function AdminDashboardPage() {
                       <th className="p-3">Delivery Address</th>
                       <th className="p-3">COD Amount</th>
                       <th className="p-3">Status</th>
+                      <th className="p-3">QR Scans</th>
+                      <th className="p-3">Last Scanned</th>
                       <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1372,6 +1472,17 @@ export default function AdminDashboardPage() {
                 </Button>
 
                 <Button
+                  variant="outline"
+                  size="sm"
+                  icon="qrcode"
+                  loading={downloadingBulkQR}
+                  onClick={() => handleBulkDownloadQR([])}
+                  className="text-xs"
+                >
+                  Download All QR Codes
+                </Button>
+
+                <Button
                   variant="primary"
                   size="sm"
                   onClick={() => setNewProductModalOpen(true)}
@@ -1384,11 +1495,21 @@ export default function AdminDashboardPage() {
 
             {/* Bulk Actions Bar */}
             {selectedProductIds.length > 0 && (
-              <div className="bg-surface-subtle border border-surface-border rounded-lg p-3 flex items-center justify-between">
+              <div className="bg-surface-subtle border border-surface-border rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <span className="text-xs font-bold text-brand-ink">
                   {selectedProductIds.length} products selected
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="download"
+                    loading={downloadingBulkQR}
+                    onClick={() => handleBulkDownloadQR(selectedProductIds)}
+                    className="text-xs py-1"
+                  >
+                    Download QR Codes (ZIP)
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1429,6 +1550,8 @@ export default function AdminDashboardPage() {
                       <th className="p-3">Price (PKR)</th>
                       <th className="p-3">Stock Units</th>
                       <th className="p-3">Status</th>
+                      <th className="p-3">QR Scans</th>
+                      <th className="p-3">Last Scanned</th>
                       <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1462,7 +1585,31 @@ export default function AdminDashboardPage() {
                             {p.is_active ? 'Active' : 'Hidden'}
                           </Badge>
                         </td>
+                        <td className="p-3 whitespace-nowrap">
+                          <Badge variant={Number(p.qr_scan_count || 0) > 0 ? 'pill' : 'default'}>
+                            {Number(p.qr_scan_count || 0).toLocaleString()} {Number(p.qr_scan_count || 0) === 1 ? 'scan' : 'scans'}
+                          </Badge>
+                        </td>
+                        <td
+                          className="p-3 text-ink-muted whitespace-nowrap"
+                          title={p.qr_last_scanned_at ? new Date(p.qr_last_scanned_at).toLocaleString() : 'Never scanned'}
+                        >
+                          {p.qr_last_scanned_at
+                            ? new Date(p.qr_last_scanned_at).toLocaleDateString()
+                            : 'Never'}
+                        </td>
                         <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setQrModalProduct(p)}
+                            className="text-[10px] py-1 px-2"
+                            aria-label={`QR code for ${p.name}`}
+                            title="View & Download QR Code"
+                          >
+                            <Icon name="qrcode" className="mr-1" />
+                            QR
+                          </Button>
                           <Button
                             variant="outline"
                             size="sm"
@@ -2435,6 +2582,7 @@ export default function AdminDashboardPage() {
                 className="w-full bg-white border border-surface-border rounded-sm p-2 text-xs"
               />
             </div>
+
             <div className="flex justify-end gap-2 pt-4 border-t border-surface-border">
               <Button variant="outline" size="sm" onClick={() => setTransitionModalOpen(false)}>
                 Cancel
@@ -2644,6 +2792,22 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
             </div>
+            {/* Packaging QR Code Section */}
+            <div className="pt-3 border-t border-surface-border space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-brand-ink flex items-center gap-1.5">
+                  <Icon name="qrcode" className="text-brand-green" />
+                  <span>Packaging QR Code</span>
+                </span>
+                {editingProduct.qr_code_id && (
+                  <span className="text-[11px] font-mono text-ink-muted">
+                    ID: {editingProduct.qr_code_id}
+                  </span>
+                )}
+              </div>
+              <ProductQRPanel product={editingProduct} compact />
+            </div>
+
             <div className="flex justify-end gap-2 pt-4 border-t border-surface-border">
               <Button variant="outline" size="sm" onClick={() => setEditingProduct(null)}>
                 Cancel
@@ -2986,6 +3150,59 @@ export default function AdminDashboardPage() {
               </Button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {/* 3b. Add Product Success QR Modal */}
+      {createdProductQR && (
+        <Modal
+          isOpen={!!createdProductQR}
+          onClose={() => setCreatedProductQR(null)}
+          title="Product Created — QR Code Ready"
+          hideFooter={true}
+          maxWidth="max-w-xl"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md flex items-start gap-2.5">
+              <Icon name="check" className="text-emerald-700 text-sm mt-0.5" />
+              <div>
+                <p className="font-bold text-emerald-950">
+                  Product saved and permanent QR code generated.
+                </p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  Download the PNG or SVG file for product packaging, or copy the QR link below.
+                </p>
+              </div>
+            </div>
+
+            <ProductQRPanel product={createdProductQR} />
+
+            <div className="flex justify-end pt-3 border-t border-surface-border">
+              <Button variant="primary" size="sm" onClick={() => setCreatedProductQR(null)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* 3c. Product Row QR Preview & Download Modal */}
+      {qrModalProduct && (
+        <Modal
+          isOpen={!!qrModalProduct}
+          onClose={() => setQrModalProduct(null)}
+          title={`QR Code: ${qrModalProduct.name}`}
+          hideFooter={true}
+          maxWidth="max-w-xl"
+        >
+          <div className="space-y-4 text-xs">
+            <ProductQRPanel product={qrModalProduct} />
+            <div className="flex justify-end pt-3 border-t border-surface-border">
+              <Button variant="outline" size="sm" onClick={() => setQrModalProduct(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
         </Modal>
       )}
 
