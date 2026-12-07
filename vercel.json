@@ -3,6 +3,14 @@
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {
+      "source": "/qr/:code",
+      "destination": "https://supplivix-website-cj6l.onrender.com/qr/:code"
+    },
+    {
+      "source": "/qr/:code/",
+      "destination": "https://supplivix-website-cj6l.onrender.com/qr/:code"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
