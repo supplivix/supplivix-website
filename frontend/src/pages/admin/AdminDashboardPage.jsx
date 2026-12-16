@@ -198,8 +198,12 @@ export default function AdminDashboardPage() {
         if (productSearch) params.search = productSearch;
         if (productCategoryFilter) params.category = productCategoryFilter;
         if (productTypeFilter) params.product_type = productTypeFilter;
-        const data = await api.getAdminProducts(params);
+        const [data, catData] = await Promise.all([
+          api.getAdminProducts(params),
+          api.getAdminCategories(),
+        ]);
         setProducts(data.results || []);
+        setCategories(catData.results || []);
       } else if (activeTab === 'categories') {
         const data = await api.getAdminCategories();
         setCategories(data.results || []);
