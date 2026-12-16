@@ -56,10 +56,8 @@ export default function ProductCard({ product, priority = false }) {
 
   const rawPrimary = product.thumbnail || (product.images && product.images.length > 0 && product.images[0].image);
   const primaryImage = normalizeMediaUrl(rawPrimary);
-  const primaryWebp = primaryImage ? primaryImage.replace(/\.(jpg|jpeg|png)$/i, '.webp') : null;
   const hasMultipleImages = Boolean(product.images && product.images.length >= 2);
   const secondaryImage = hasMultipleImages ? normalizeMediaUrl(product.images[1]?.image) : null;
-  const secondaryWebp = secondaryImage ? secondaryImage.replace(/\.(jpg|jpeg|png)$/i, '.webp') : null;
 
   return (
     <div className="group bg-surface-card border border-surface-border rounded-md shadow-card hover:shadow-hover transition-all duration-200 flex flex-col justify-between overflow-hidden relative">
@@ -103,39 +101,33 @@ export default function ProductCard({ product, priority = false }) {
             {!loaded && (
               <div className="absolute inset-0 bg-surface-subtle animate-pulse rounded-md" aria-hidden="true" />
             )}
-            <picture className="w-full h-44 flex items-center justify-center">
-              {primaryWebp && <source srcSet={primaryWebp} type="image/webp" />}
+            <img
+              loading={priority ? 'eager' : 'lazy'}
+              data-loading="lazy"
+              fetchpriority={priority ? 'high' : 'auto'}
+              decoding="async"
+              src={primaryImage}
+              alt={product.name}
+              width="300"
+              height="176"
+              onLoad={() => setLoaded(true)}
+              onError={() => setImgError(true)}
+              className={`${loaded ? 'opacity-100' : 'opacity-0'} ${
+                secondaryImage
+                  ? 'w-full h-44 object-contain transition-all duration-300 group-hover:opacity-0 group-hover:scale-105'
+                  : 'w-full h-44 object-contain transition-all duration-300 group-hover:scale-105'
+              }`}
+            />
+            {secondaryImage && (
               <img
-                loading={priority ? 'eager' : 'lazy'}
-                data-loading="lazy"
-                fetchpriority={priority ? 'high' : 'auto'}
+                loading="lazy"
                 decoding="async"
-                src={primaryImage}
-                alt={product.name}
+                src={secondaryImage}
+                alt={`${product.name} alternate view`}
                 width="300"
                 height="176"
-                onLoad={() => setLoaded(true)}
-                onError={() => setImgError(true)}
-                className={`${loaded ? 'opacity-100' : 'opacity-0'} ${
-                  secondaryImage
-                    ? 'w-full h-44 object-contain transition-all duration-300 group-hover:opacity-0 group-hover:scale-105'
-                    : 'w-full h-44 object-contain transition-all duration-300 group-hover:scale-105'
-                }`}
+                className="w-full h-44 object-contain absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none group-hover:scale-105"
               />
-            </picture>
-            {secondaryImage && (
-              <picture className="w-full h-44 flex items-center justify-center absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
-                {secondaryWebp && <source srcSet={secondaryWebp} type="image/webp" />}
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  src={secondaryImage}
-                  alt={`${product.name} alternate view`}
-                  width="300"
-                  height="176"
-                  className="w-full h-44 object-contain transition-transform duration-300 group-hover:scale-105"
-                />
-              </picture>
             )}
             {hasMultipleImages && (
               <span className="absolute bottom-1 right-1 text-[9px] font-mono text-ink-muted bg-white/90 px-1.5 py-0.5 rounded border border-surface-border pointer-events-none">
