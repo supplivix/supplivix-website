@@ -41,16 +41,36 @@ function getSessionKey() {
   return key;
 }
 
+let cachedCsrfToken = null;
+
 function getCookie(name) {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(new RegExp('(^|;\\s*)(' + name + ')=([^;]*)'));
   return match ? decodeURIComponent(match[3]) : null;
 }
 
-export async function apiRequest(endpoint, options = {}) {
+async function refreshCsrfToken(baseUrl) {
+  try {
+    const res = await fetch(`${baseUrl}/auth/csrf/`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'X-Session-Key': getSessionKey() },
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (payload?.csrfToken) {
+      cachedCsrfToken = payload.csrfToken;
+      return cachedCsrfToken;
+    }
+  } catch {
+    // ignore
+  }
+  return getCookie('csrftoken');
+}
+
+export async function apiRequest(endpoint, options = {}, _csrfRetried = false) {
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const csrfToken = getCookie('csrftoken');
+  const csrfToken = getCookie('csrftoken') || cachedCsrfToken;
   const headers = {
     'Content-Type': 'application/json',
     'X-Session-Key': getSessionKey(),
@@ -79,8 +99,27 @@ export async function apiRequest(endpoint, options = {}) {
   const response = await fetch(url, config);
   const data = await response.json().catch(() => ({}));
 
+  if (data && typeof data === 'object' && data.csrfToken) {
+    cachedCsrfToken = data.csrfToken;
+  }
+
+  const method = (options.method || 'GET').toUpperCase();
+  if (
+    !response.ok &&
+    response.status === 403 &&
+    !_csrfRetried &&
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    /csrf/i.test(data.message || data.detail || '')
+  ) {
+    const freshToken = await refreshCsrfToken(baseUrl);
+    if (freshToken) {
+      return apiRequest(endpoint, options, true);
+    }
+  }
+
   if (!response.ok) {
-    const error = new Error(data.message || 'API request failed');
+    const error = new Error(data.message || data.detail || 'API request failed');
     error.status = response.status;
     error.data = data;
     error.code = data.code;

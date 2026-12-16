@@ -1,6 +1,7 @@
 from django.contrib.auth import login, logout
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
+from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -29,7 +30,13 @@ class CsrfTokenView(APIView):
 
     @method_decorator(ensure_csrf_cookie)
     def get(self, request):
-        return Response({'message': 'CSRF cookie initialized.'}, status=status.HTTP_200_OK)
+        return Response(
+            {
+                'message': 'CSRF cookie initialized.',
+                'csrfToken': get_token(request),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
@@ -87,6 +94,7 @@ class RegisterView(APIView):
             {
                 'message': 'Registration successful.',
                 'user': UserSerializer(user).data,
+                'csrfToken': get_token(request),
             },
             status=status.HTTP_201_CREATED
         )
@@ -151,6 +159,7 @@ class LoginView(APIView):
             {
                 'message': 'Login successful.',
                 'user': UserSerializer(user).data,
+                'csrfToken': get_token(request),
             },
             status=status.HTTP_200_OK
         )
@@ -171,6 +180,12 @@ class CurrentUserView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+    def retrieve(self, request, *args, **kwargs):
+        serializer = self.get_serializer(self.get_object())
+        data = dict(serializer.data)
+        data['csrfToken'] = get_token(request)
+        return Response(data)
 
 
 class ChangePasswordView(APIView):
