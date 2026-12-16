@@ -14,6 +14,8 @@ import AdminBundlesTab from './AdminBundlesTab';
 import AdminHeroBannersTab from './AdminHeroBannersTab';
 import ProductQRPanel from './ProductQRPanel';
 
+const formatCategoryLabel = (c) => (c?.parent_name ? `${c.parent_name} > ${c.name}` : c?.name || '');
+
 const ADMIN_TABS = [
   { key: 'overview', label: 'Overview', icon: 'chart' },
   { key: 'orders', label: 'Orders (COD)', icon: 'cod' },
@@ -1429,7 +1431,7 @@ export default function AdminDashboardPage() {
                   <option value="">All Categories</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.slug || c.id}>
-                      {c.name}
+                      {formatCategoryLabel(c)}
                     </option>
                   ))}
                 </select>
@@ -1693,7 +1695,7 @@ export default function AdminDashboardPage() {
                     <option value="">None (Top Level Category)</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name}
+                        {formatCategoryLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -2904,7 +2906,7 @@ export default function AdminDashboardPage() {
                   <option value="">Select Category</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name}
+                      {formatCategoryLabel(c)}
                     </option>
                   ))}
                 </select>
