@@ -16,7 +16,7 @@ from core.seo_views import (
     spa_shell_view,
     structured_data_meta,
 )
-from core.views import health_check
+from core.views import health_check, serve_media_with_db_fallback
 
 urlpatterns = [
     # Emergency fallback access for Django admin on a non-obvious obscure path
@@ -39,14 +39,11 @@ urlpatterns = [
     re_path(r'^api/admin/products/qr/bulk/?$', AdminProductQRBulkView.as_view(), name='api-admin-products-qr-bulk'),
 ]
 
-from django.views.static import serve
-
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 
-# SPA Shell catch-all view with SSR head tag injection and noscript DB content
+# Media serving (disk + PostgreSQL fallback) and SPA Shell catch-all
 urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    re_path(r'^media/(?P<path>.*)$', serve_media_with_db_fallback, name='serve-media'),
     re_path(r'^(?P<path>.*)$', spa_shell_view, name='spa-shell'),
 ]

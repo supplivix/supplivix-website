@@ -752,6 +752,16 @@ class AdminProductImageUploadView(views.APIView):
                 )
         return None
 
+    def _extract_image_payload(self, image_file):
+        image_file.seek(0)
+        raw_bytes = image_file.read()
+        image_file.seek(0)
+        content_type = (getattr(image_file, 'content_type', '') or '').lower()
+        if not content_type or content_type == 'application/octet-stream':
+            guessed, _ = mimetypes.guess_type(getattr(image_file, 'name', ''))
+            content_type = (guessed or 'image/jpeg').lower()
+        return raw_bytes, content_type
+
     def post(self, request, pk):
         try:
             product = Product.objects.get(pk=pk)
@@ -783,8 +793,12 @@ class AdminProductImageUploadView(views.APIView):
         alt_text = request.data.get('alt_text', '').strip() or product.name
         sort_order = int(request.data.get('sort_order', product.images.count()))
 
+        raw_bytes, img_content_type = self._extract_image_payload(image_file)
+
         if replace_img:
             replace_img.image = image_file
+            replace_img.image_data = raw_bytes
+            replace_img.content_type = img_content_type
             if alt_text:
                 replace_img.alt_text = alt_text
             replace_img.save()
@@ -794,6 +808,8 @@ class AdminProductImageUploadView(views.APIView):
             img = ProductImage.objects.create(
                 product=product,
                 image=image_file,
+                image_data=raw_bytes,
+                content_type=img_content_type,
                 alt_text=alt_text,
                 sort_order=sort_order,
             )
@@ -818,7 +834,10 @@ class AdminProductImageUploadView(views.APIView):
             val_err = self._validate_image(image_file)
             if val_err:
                 return val_err
+            raw_bytes, img_content_type = self._extract_image_payload(image_file)
             img.image = image_file
+            img.image_data = raw_bytes
+            img.content_type = img_content_type
 
         if 'alt_text' in request.data:
             alt = request.data.get('alt_text', '').strip()

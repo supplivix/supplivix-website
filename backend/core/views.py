@@ -2,12 +2,17 @@
 Core views including health check endpoint with database retry logic for Neon.
 """
 
+import mimetypes
 import time
 
+from django.conf import settings
 from django.db import connection
-from django.http import JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.views.static import serve
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
+
+from catalog.models import ProductImage
 
 
 @api_view(['GET', 'HEAD', 'OPTIONS'])
@@ -61,3 +66,26 @@ def health_check(request):
     response['Pragma'] = 'no-cache'
     response['Expires'] = '0'
     return response
+
+
+def serve_media_with_db_fallback(request, path):
+    """
+    Serve media files from MEDIA_ROOT on disk, falling back to persisted
+    ProductImage.image_data in PostgreSQL when ephemeral container disk resets.
+    """
+    try:
+        return serve(request, path, document_root=settings.MEDIA_ROOT)
+    except Http404:
+        clean_path = path.lstrip('/')
+        img = (
+            ProductImage.objects.filter(image=clean_path)
+            .exclude(image_data__isnull=True)
+            .only('image_data', 'content_type')
+            .first()
+        )
+        if not img or not img.image_data:
+            raise
+        content_type = img.content_type or mimetypes.guess_type(clean_path)[0] or 'application/octet-stream'
+        response = HttpResponse(bytes(img.image_data), content_type=content_type)
+        response['Cache-Control'] = 'public, max-age=86400'
+        return response

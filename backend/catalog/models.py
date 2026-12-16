@@ -201,10 +201,12 @@ class Product(models.Model):
 
 
 class ProductImage(models.Model):
-    """Product images with sort order and alt text."""
+    """Product images with sort order, alt text, and persistent DB fallback bytes."""
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='images')
     image = models.ImageField(upload_to='products/')
+    image_data = models.BinaryField(null=True, blank=True)
+    content_type = models.CharField(max_length=100, blank=True, default='')
     alt_text = models.CharField(max_length=255)
     sort_order = models.PositiveIntegerField(default=0)
 
