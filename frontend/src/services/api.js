@@ -1,5 +1,8 @@
 export function normalizeMediaUrl(url) {
   if (!url || typeof url !== 'string') return '';
+  if (url.startsWith('https://')) {
+    return url;
+  }
   if (url.includes('/media/')) {
     const idx = url.indexOf('/media/');
     return url.substring(idx);

@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/media/:path*",
+      "destination": "https://supplivix-website-cj6l.onrender.com/media/:path*"
+    },
+    {
       "source": "/qr/:code",
       "destination": "https://supplivix-website-cj6l.onrender.com/qr/:code"
     },

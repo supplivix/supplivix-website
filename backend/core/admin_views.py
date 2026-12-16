@@ -1235,24 +1235,89 @@ class AdminProductCSVImportView(views.APIView):
         return Response({'message': msg, 'created': created_count, 'updated': updated_count, 'errors': []})
 
 
+def _translate_chunk_to_urdu(chunk: str) -> str:
+    """Translate a single <=450-char text chunk from English to Urdu."""
+    import requests as http_requests
+
+    clean_chunk = chunk.strip()
+    if not clean_chunk:
+        return ''
+
+    # 1. Primary: Google Translate endpoint (POST avoids URL length limits)
+    try:
+        resp = http_requests.post(
+            'https://translate.googleapis.com/translate_a/single',
+            params={'client': 'gtx', 'sl': 'en', 'tl': 'ur', 'dt': 't'},
+            data={'q': clean_chunk},
+            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+            timeout=6,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            pieces = [part[0] for part in (data[0] or []) if part and len(part) > 0 and part[0]]
+            translated = ''.join(pieces).strip()
+            if translated and translated != clean_chunk:
+                return translated
+    except Exception:
+        pass
+
+    # 2. Fallback: MyMemory public translation API (reliable from cloud IPs)
+    try:
+        resp = http_requests.get(
+            'https://api.mymemory.translated.net/get',
+            params={'q': clean_chunk, 'langpair': 'en|ur'},
+            timeout=8,
+        )
+        if resp.status_code == 200:
+            translated = (resp.json().get('responseData') or {}).get('translatedText', '').strip()
+            if translated and translated != clean_chunk:
+                return translated
+    except Exception:
+        pass
+
+    return ''
+
+
 def translate_text_to_urdu(text):
-    """Translate English text to Urdu using Google Translate endpoint with graceful fallback."""
+    """Translate English text to Urdu in <=450-char chunks with multi-provider fallback."""
     if not text or not str(text).strip():
         return ''
-    clean_text = str(text).strip()
-    try:
-        import urllib.request
-        import urllib.parse
-        import json
-        q = urllib.parse.quote(clean_text)
-        url = f'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ur&dt=t&q={q}'
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-        with urllib.request.urlopen(req, timeout=6) as response:
-            data = json.loads(response.read().decode('utf-8'))
-            translated_pieces = [part[0] for part in data[0] if part and len(part) > 0 and part[0]]
-            return ''.join(translated_pieces)
-    except Exception:
-        return clean_text
+
+    lines = str(text).strip().splitlines()
+    translated_lines = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            translated_lines.append('')
+            continue
+
+        if len(stripped) <= 450:
+            part = _translate_chunk_to_urdu(stripped)
+            if not part:
+                return ''
+            translated_lines.append(part)
+        else:
+            words = stripped.split()
+            buf = []
+            buf_len = 0
+            for word in words:
+                if buf_len + len(word) + 1 > 450 and buf:
+                    part = _translate_chunk_to_urdu(' '.join(buf))
+                    if not part:
+                        return ''
+                    translated_lines.append(part)
+                    buf = [word]
+                    buf_len = len(word)
+                else:
+                    buf.append(word)
+                    buf_len += len(word) + 1
+            if buf:
+                part = _translate_chunk_to_urdu(' '.join(buf))
+                if not part:
+                    return ''
+                translated_lines.append(part)
+
+    return '\n'.join(translated_lines).strip()
 
 
 class AdminProductTranslateUrduView(views.APIView):
