@@ -575,29 +575,22 @@ class AdminProductDetailView(views.APIView):
             product.category_id = data['category_id']
         if 'product_type' in data:
             product.product_type = data['product_type']
-        if 'description_ur' in data:
-            product.description_ur = data['description_ur']
-        elif 'description' in data and not product.description_ur:
-            try:
-                product.description_ur = translate_text_to_urdu(data['description'])
-            except Exception:
-                pass
-
-        if 'directions_ur' in data:
-            product.directions_ur = data['directions_ur']
-        elif 'directions' in data and not product.directions_ur:
-            try:
-                product.directions_ur = translate_text_to_urdu(data['directions'])
-            except Exception:
-                pass
-
-        if 'ingredients_ur' in data:
-            product.ingredients_ur = data['ingredients_ur']
-        elif 'ingredients' in data and not product.ingredients_ur:
-            try:
-                product.ingredients_ur = translate_text_to_urdu(data['ingredients'])
-            except Exception:
-                pass
+        for en_field, ur_field in (
+            ('description', 'description_ur'),
+            ('directions', 'directions_ur'),
+            ('ingredients', 'ingredients_ur'),
+        ):
+            source_en = data.get(en_field) if en_field in data else getattr(product, en_field, '')
+            submitted_ur = data.get(ur_field) if ur_field in data else getattr(product, ur_field, '')
+            if ur_field in data:
+                setattr(product, ur_field, submitted_ur)
+            if source_en and (not (submitted_ur or '').strip() or not _has_urdu_script(submitted_ur)):
+                try:
+                    translated = translate_text_to_urdu(source_en)
+                    if translated:
+                        setattr(product, ur_field, translated)
+                except Exception:
+                    pass
 
         if 'serving_size' in data:
             val = str(data['serving_size']).strip()
@@ -1339,6 +1332,11 @@ def translate_text_to_urdu(text):
     return '\n'.join(translated_lines).strip()
 
 
+def _has_urdu_script(text: str) -> bool:
+    """Return True if text contains at least one Arabic/Urdu script character."""
+    return any('\u0600' <= ch <= '\u06FF' for ch in (text or ''))
+
+
 class AdminProductTranslateUrduView(views.APIView):
     """Generates AI/NLP draft Urdu translations for description, directions, and ingredients."""
     permission_classes = [IsAdminUser]
@@ -1355,6 +1353,14 @@ class AdminProductTranslateUrduView(views.APIView):
         description_ur = translate_text_to_urdu(description) if description else ''
         directions_ur = translate_text_to_urdu(directions) if directions else ''
         ingredients_ur = translate_text_to_urdu(ingredients) if ingredients else ''
+
+        has_input = any(bool((val or '').strip()) for val in (description, directions, ingredients))
+        has_output = any(bool((val or '').strip()) for val in (description_ur, directions_ur, ingredients_ur))
+        if has_input and not has_output:
+            return Response(
+                {'message': 'Urdu translation service is temporarily unavailable. Please try again.'},
+                status=503,
+            )
 
         return Response({
             'description_ur': description_ur,
