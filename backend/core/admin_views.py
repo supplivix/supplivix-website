@@ -1247,6 +1247,11 @@ class AdminProductCSVImportView(views.APIView):
         return Response({'message': msg, 'created': created_count, 'updated': updated_count, 'errors': []})
 
 
+def _has_urdu_script(text: str) -> bool:
+    """Return True if text contains at least one Arabic/Urdu script character."""
+    return any('\u0600' <= ch <= '\u06FF' for ch in (text or ''))
+
+
 def _translate_chunk_to_urdu(chunk: str) -> str:
     """Translate a single <=450-char text chunk from English to Urdu."""
     import requests as http_requests
@@ -1255,7 +1260,7 @@ def _translate_chunk_to_urdu(chunk: str) -> str:
     if not clean_chunk:
         return ''
 
-    # 1. Primary: Google Translate endpoint (POST avoids URL length limits)
+    # 1. Primary: Google Translate gtx endpoint (POST avoids URL length limits)
     try:
         resp = http_requests.post(
             'https://translate.googleapis.com/translate_a/single',
@@ -1268,12 +1273,35 @@ def _translate_chunk_to_urdu(chunk: str) -> str:
             data = resp.json()
             pieces = [part[0] for part in (data[0] or []) if part and len(part) > 0 and part[0]]
             translated = ''.join(pieces).strip()
-            if translated and translated != clean_chunk:
+            if translated and _has_urdu_script(translated):
                 return translated
     except Exception:
         pass
 
-    # 2. Fallback: MyMemory public translation API (reliable from cloud IPs)
+    # 2. Secondary: Google Translate clients5 endpoint
+    try:
+        resp = http_requests.post(
+            'https://clients5.google.com/translate_a/t',
+            params={'client': 'dict-chrome-ex', 'sl': 'en', 'tl': 'ur'},
+            data={'q': clean_chunk},
+            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+            timeout=6,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            translated = ''
+            if isinstance(data, list) and data:
+                first = data[0]
+                if isinstance(first, list) and first:
+                    translated = str(first[0]).strip()
+                elif isinstance(first, str):
+                    translated = first.strip()
+            if translated and _has_urdu_script(translated):
+                return translated
+    except Exception:
+        pass
+
+    # 3. Fallback: MyMemory public translation API (reliable from cloud IPs)
     try:
         resp = http_requests.get(
             'https://api.mymemory.translated.net/get',
@@ -1281,9 +1309,11 @@ def _translate_chunk_to_urdu(chunk: str) -> str:
             timeout=8,
         )
         if resp.status_code == 200:
-            translated = (resp.json().get('responseData') or {}).get('translatedText', '').strip()
-            if translated and translated != clean_chunk:
-                return translated
+            payload = resp.json()
+            if payload.get('responseStatus') == 200:
+                translated = (payload.get('responseData') or {}).get('translatedText', '').strip()
+                if translated and _has_urdu_script(translated):
+                    return translated
     except Exception:
         pass
 
@@ -1291,50 +1321,55 @@ def _translate_chunk_to_urdu(chunk: str) -> str:
 
 
 def translate_text_to_urdu(text):
-    """Translate English text to Urdu in <=450-char chunks with multi-provider fallback."""
+    """Translate English text to Urdu in batched <=450-char chunks with multi-provider fallback."""
     if not text or not str(text).strip():
         return ''
 
-    lines = str(text).strip().splitlines()
-    translated_lines = []
-    for line in lines:
+    # Build <=450-char batches preserving line breaks to minimize upstream HTTP calls
+    chunks = []
+    current_lines = []
+    current_len = 0
+
+    for line in str(text).strip().splitlines():
         stripped = line.strip()
         if not stripped:
-            translated_lines.append('')
             continue
-
-        if len(stripped) <= 450:
-            part = _translate_chunk_to_urdu(stripped)
-            if not part:
-                return ''
-            translated_lines.append(part)
-        else:
+        if len(stripped) > 450:
+            if current_lines:
+                chunks.append('\n'.join(current_lines))
+                current_lines = []
+                current_len = 0
             words = stripped.split()
             buf = []
             buf_len = 0
             for word in words:
                 if buf_len + len(word) + 1 > 450 and buf:
-                    part = _translate_chunk_to_urdu(' '.join(buf))
-                    if not part:
-                        return ''
-                    translated_lines.append(part)
+                    chunks.append(' '.join(buf))
                     buf = [word]
                     buf_len = len(word)
                 else:
                     buf.append(word)
                     buf_len += len(word) + 1
             if buf:
-                part = _translate_chunk_to_urdu(' '.join(buf))
-                if not part:
-                    return ''
-                translated_lines.append(part)
+                chunks.append(' '.join(buf))
+        elif current_len + len(stripped) + 1 > 450 and current_lines:
+            chunks.append('\n'.join(current_lines))
+            current_lines = [stripped]
+            current_len = len(stripped)
+        else:
+            current_lines.append(stripped)
+            current_len += len(stripped) + 1
 
-    return '\n'.join(translated_lines).strip()
+    if current_lines:
+        chunks.append('\n'.join(current_lines))
 
+    translated_chunks = []
+    for chunk in chunks:
+        part = _translate_chunk_to_urdu(chunk)
+        translated_chunks.append(part if part else chunk)
 
-def _has_urdu_script(text: str) -> bool:
-    """Return True if text contains at least one Arabic/Urdu script character."""
-    return any('\u0600' <= ch <= '\u06FF' for ch in (text or ''))
+    result = '\n'.join(translated_chunks).strip()
+    return result if _has_urdu_script(result) else ''
 
 
 class AdminProductTranslateUrduView(views.APIView):

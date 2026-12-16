@@ -26,7 +26,7 @@ def test_translate_text_to_urdu_chunks_multiline_text():
     long_line = 'Word ' * 110  # > 450 chars
     source = f'Header\n{long_line.strip()}'
 
-    with patch('core.admin_views._translate_chunk_to_urdu', return_value='اردو متن') as mock_chunk:
+    with patch('core.admin_views._translate_chunk_to_urdu', side_effect=['', 'اردو متن', 'مزید اردو']) as mock_chunk:
         result = translate_text_to_urdu(source)
 
     assert mock_chunk.call_count >= 3
